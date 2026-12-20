@@ -10,7 +10,9 @@
   "scripts": {
     "start": "node bin/voxel-server.js start",
     "init": "node bin/voxel-server.js init",
-    "help": "node bin/voxel-server.js help"
+    "help": "node bin/voxel-server.js help",
+    "gateway": "node src/gateway.mjs",
+    "test:gateway": "node tools/test_gateway.mjs"
   },
   "engines": {
     "node": ">=18"
