@@ -1,0 +1,7 @@
+{
+  "id": "voxelmc-example",
+  "name": "VoxelMC Example Mod",
+  "version": "0.1.0",
+  "entry": "index.mjs",
+  "enabled": true
+}

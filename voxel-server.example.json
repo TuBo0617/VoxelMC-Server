@@ -1,11 +1,10 @@
 {
-  "java": "java",
-  "memory": "2G",
-  "loader": "vanilla",
-  "serverJar": "server.jar",
-  "minecraftVersion": "latest",
-  "acceptEula": false,
-  "httpPort": 0,
-  "jvmArgs": [],
-  "extraArgs": []
+  "port": 25565,
+  "host": "0.0.0.0",
+  "maxPlayers": 20,
+  "motd": "VoxelMC Dedicated Server 0.2beta-dev",
+  "onlineMode": false,
+  "seed": "voxelmc",
+  "ground": 64,
+  "logLevel": "info"
 }

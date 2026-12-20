@@ -1,7 +1,8 @@
 {
-  "name": "voxelmc-server",
-  "version": "0.1.0-beta.1",
-  "description": "VoxelMC Server Core 0.1beta — cross-platform launcher for the official Minecraft Java server, with mods/plugins and resource packs support",
+  "name": "voxelmc-server-core",
+  "version": "0.2.0-beta.dev",
+  "description": "VoxelMC Dedicated Server Core — self-written Minecraft Java protocol server MVP with VMC-style mod loading",
+  "type": "module",
   "private": true,
   "bin": {
     "voxel-server": "bin/voxel-server.js"

@@ -1,13 +1,19 @@
 #!/usr/bin/env python3
-"""Build the three 0.1beta platform packages for VoxelMC Server Core."""
+"""Build VoxelMC Dedicated Server Core 0.2beta-dev platform packages."""
 import os, zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "dist")
-VERSION = "0.1beta"
+VERSION = "0.2beta-dev"
 
 COMMON = [
     "bin/voxel-server.js",
+    "src/protocol.mjs",
+    "src/world.mjs",
+    "src/modloader.mjs",
+    "src/core.mjs",
+    "mods/example/manifest.json",
+    "mods/example/index.mjs",
     "package.json",
     "README.md",
     "LICENSE",
@@ -16,11 +22,7 @@ COMMON = [
     "launchers/start-linux.sh",
     "launchers/start-macos.command",
 ]
-PLATFORMS = {
-    "windows": "start.bat",
-    "linux": "start.sh",
-    "macos": "start.command",
-}
+PLATFORMS = {"windows": "start.bat", "linux": "start.sh", "macos": "start.command"}
 
 def main():
     os.makedirs(OUT, exist_ok=True)
@@ -36,12 +38,24 @@ def main():
             z.write(os.path.join(ROOT, launcher), launcher)
             for d in ("mods/", "plugins/", "resourcepacks/", "world/", "logs/"):
                 z.writestr(d, "")
-            z.writestr("使用说明.txt", f"""VoxelMC Server Core {VERSION}（{plat}）
-1. 安装 Node.js 18+ 与 Java 25+（26.4.x 服务端需要 Java 25；旧版如 1.20.4 可用 Java 17+）。
-2. 双击 {launcher}（Linux/macOS 可能需要 chmod +x）。
-3. 第一次启动会提示同意 Minecraft EULA，并自动从 Mojang 官方清单下载原版 server.jar。
-4. 模组 / 插件放到 mods/ 或 plugins/；资源包放到 resourcepacks/。
-5. 详细命令见 README.md。
+            z.writestr("START_HERE.txt", f"""VoxelMC Dedicated Server Core {VERSION} ({plat})
+
+这是自研 Java 协议服务端核心，不需要 Java，也不需要 server.jar。
+需要 Node.js 18+。
+
+启动：
+  Windows: double-click {launcher}
+  Linux/macOS: chmod +x {launcher} && ./{launcher}
+
+连接：
+  Connect with Minecraft Java 1.8.9 to YOUR_IP:25565.
+  1.20.x / 26.x clients are not supported yet.
+
+命令：
+  node bin/voxel-server.js help
+  node bin/voxel-server.js start --port 25565
+  node bin/voxel-server.js mod list
+  node bin/voxel-server.js resourcepack list
 """)
         print(name, os.path.getsize(path))
 

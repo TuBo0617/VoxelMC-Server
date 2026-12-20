@@ -22,3 +22,7 @@ ops.json
 usercache.json
 whitelist.json
 
+
+voxel-server.json
+server.properties
+

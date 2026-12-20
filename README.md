@@ -1,114 +1,190 @@
-# VoxelMC Server Core · 0.1beta
+# VoxelMC Dedicated Server Core · 0.2beta-dev
 
-跨平台（Windows / Linux / macOS）的 Minecraft Java 服务端核心启动器。  
-**真正运行的是 Mojang 官方 `server.jar`**：因此原版服务端拥有的功能（生存/创造、红石、命令、世界生成、Boss、传送门、白名单/OP、RCON、Query、资源包要求等）全部由官方服务端提供。本程序负责：
+这是 **VoxelMC 自研 Java 服务端内核 MVP**，不是“官方 server.jar 启动器”。  
+它不下载、不启动官方服务端；核心协议、世界、登录、聊天、命令、区块发送、模组加载、资源包发送都由本仓库代码实现。
 
-- 首次启动自动从 Mojang 官方清单下载原版 `server.jar`
-- 生成 `server.properties` / `eula.txt` / 目录结构
-- 启动并转发控制台命令（`stop`、`op`、`whitelist` 等）
-- 添加 / 列出 / 删除模组或插件
-- 添加资源包并写入 `resource-pack`、`resource-pack-sha1`、`require-resource-pack`
-- 可选的内置静态 HTTP 服务，用来给客户端提供资源包下载地址
+> 当前版本：`0.2beta-dev`  
+> 当前协议：`47`（Minecraft Java 1.8.9）  
+> 目标：逐步实现 VoxelMC 专属服务端核心，最终覆盖尽可能多的原版功能。  
+> 现实边界：MVP 尚不等价于完整原版服务端，红石、完整生物 AI、维度、NBT 存档、完整物品/方块交互、正版会话验证等仍需后续迭代。
 
-> 0.1beta 是启动器核心，不含修改版服务端实现；需要 Node.js 18+ 与 Java（26.4.x 需要 Java 25+；旧版服务端可用 Java 17+）。  
-> 原版服务端本身不加载模组：要加载模组，请把 `loader` 设为 `fabric` / `forge` / `paper`，并自备对应的服务端 jar（放到 `server.jar`）。本程序会照常启动它。
+## 为什么重做
+
+`0.1beta` 是官方 `server.jar` 启动器，不符合“专属服务端核心”的要求。  
+`0.2beta-dev` 已改为自研核心：
+
+- 自己监听 Java TCP 端口
+- 自己处理 VarInt 分包、握手、状态页、登录、Play 状态
+- 自己生成区块并发送 Chunk Data
+- 自己处理聊天、命令、玩家位置、时间、资源包提示
+- 自己加载 VMC 风格模组
 
 ## 快速开始
 
-### 发行包（推荐）
-
-下载与你系统对应的发行包并解压：
-
-- `VoxelMC-Server-0.1beta-windows.zip` → 双击 `start.bat`
-- `VoxelMC-Server-0.1beta-linux.zip` → `chmod +x start.sh && ./start.sh`
-- `VoxelMC-Server-0.1beta-macos.zip` → 双击 `start.command`（或 `./start.command`）
-
-第一次启动会：
-
-1. 检查 `eula.txt`；没有同意时提示输入 `yes`（也可以直接带 `--accept-eula`）
-2. 没有 `server.jar` 时，从 Mojang 官方版本清单下载当前 release
-3. 启动官方服务端，控制台会输出端口、版本等信息
-
-也可以手动指定版本与内存：
+需要 Node.js 18+。不需要 Java，也不需要 server.jar。
 
 ```bash
-node bin/voxel-server.js start --accept-eula --memory 4G --mc-version latest
+node bin/voxel-server.js start --port 25565 --motd "VoxelMC Core MVP"
 ```
 
-## 添加自定义模组 / 插件
+然后用 **Minecraft Java 1.8.9** 客户端连接：
+
+```text
+服务器地址：你的IP:25565
+```
+
+> 当前仅支持协议 47 / MC 1.8.9。1.20.x / 26.x 客户端会收到“不支持的协议版本”提示。
+
+## 已实现
+
+### 网络 / 协议
+- Java 服务器 TCP 监听
+- VarInt 包长解析与封包
+- Handshake / Status ping / Login / Play 状态
+- 离线 UUID 生成
+- Login Success / Join Game / Spawn Position / Player Position & Look
+- KeepAlive 包解析
+- 断开连接包
+
+### 世界
+- 自研扁平世界生成器
+- 石头、泥土、草方块、基岩、煤矿、铁矿、树
+- 全区块编码发送（protocol 47）
+- `/spawn`、`/time`、跨区块自动发送新区块
+
+### 聊天 / 命令
+- 玩家聊天广播
+- 内置命令：
+  - `/help`
+  - `/list`
+  - `/seed`
+  - `/spawn`
+  - `/time day|night|<tick>`
+  - `/give <item>`（MVP 模拟）
+  - `/say <text>`
+  - `/voxel`
+- 控制台命令：`stop`、`list`、`say <text>`、`time <tick>`
+
+### VMC 风格模组加载
+
+模组目录参考客户端 VMC：
+
+```text
+mods/
+  example/
+    manifest.json
+    index.mjs
+```
+
+`manifest.json`：
+
+```json
+{
+  "id": "my-mod",
+  "name": "My Mod",
+  "version": "0.1.0",
+  "entry": "index.mjs",
+  "enabled": true
+}
+```
+
+`index.mjs`：
+
+```js
+export default {
+  id: 'my-mod',
+  onLoad(api) {},
+  onEnable(api) {
+    api.registerCommand('hello', '示例命令', (_api, player, args) => {
+      api.sendChat(player, '§bHello ' + player.name);
+    });
+  },
+  onTick(api, dt) {},
+  onChat(api, player, text) {},
+  onCommand(api, player, cmd, args) {},
+  onPlayerJoin(api, player) {},
+  onPlayerLeave(api, player) {}
+};
+```
+
+API 提供：
+- `api.log(level, msg)`
+- `api.broadcast(text)`
+- `api.sendChat(player, text)`
+- `api.players()`
+- `api.getBlock(x,y,z)`
+- `api.setBlock(x,y,z,id,meta)`
+- `api.world`
+- `api.server`
+- `api.registerCommand(name, desc, fn)`
+
+### 资源包
 
 ```bash
-# Fabric / Forge 模组（放到 mods/）
-node bin/voxel-server.js mod add ./my-mod.jar
-node bin/voxel-server.js mod list
-
-# Paper 插件（loader=paper 时放到 plugins/）
-node bin/voxel-server.js config set loader=paper
-# 把 Paper 服务端 jar 放到 server.jar，然后：
-node bin/voxel-server.js mod add ./my-plugin.jar
+node bin/voxel-server.js resourcepack add ./pack.zip --url http://你的IP:8080/pack.zip --require
 ```
 
-> 原版 `loader=vanilla` 不会加载 `mods/` 里的内容；启动器会给出提示。
-
-## 添加资源包
-
-```bash
-# 1) 启动内置 HTTP 服务（可选，用于给局域网 / 公网客户端提供下载地址）
-node bin/voxel-server.js start --accept-eula --http-port 8080
-
-# 2) 另一个终端添加资源包并写入 URL + sha1 + 强制加载
-node bin/voxel-server.js resourcepack add ./packs/my-pack.zip \
-  --url http://192.168.1.10:8080/resourcepacks/my-pack.zip --require
-```
-
-也可以手动改 `server.properties`：
-
-```properties
-resource-pack=https://example.com/my-pack.zip
-resource-pack-sha1=<zip 的 sha1>
-require-resource-pack=true
-```
-
-`resourcepack list` 会列出 `resourcepacks/` 里的文件和对应 sha1；`resourcepack clear` 清空配置。
+启动时会向客户端发送 Resource Pack Send 包。资源包状态会在服务端日志记录。
 
 ## 常用命令
 
 ```bash
-node bin/voxel-server.js init
-node bin/voxel-server.js start --accept-eula
-node bin/voxel-server.js status
-node bin/voxel-server.js set motd=我的服务器
-node bin/voxel-server.js set server-port=25565
-node bin/voxel-server.js config get
 node bin/voxel-server.js version
-node bin/voxel-server.js help
+node bin/voxel-server.js init
+node bin/voxel-server.js start --port 25565 --max-players 20
+node bin/voxel-server.js set motd=我的VoxelMC服务器
+node bin/voxel-server.js config get
+node bin/voxel-server.js config set maxPlayers=30
+node bin/voxel-server.js mod list
+node bin/voxel-server.js resourcepack list
 ```
 
-## 目录结构
+## 0.2beta-dev 的能力边界
 
-```
-bin/voxel-server.js     核心 CLI
-launchers/              三平台启动脚本（发行包中放在根目录）
-mods/                   Fabric / Forge 模组
-plugins/                Paper 插件
-resourcepacks/          资源包 zip
-world/                  世界存档（官方服务端生成）
-logs/                   日志
-server.properties       官方服务端配置
-eula.txt                Minecraft EULA 同意记录
-voxel-server.json       启动器配置（内存、版本、loader、java 路径）
-```
+这是自研内核 MVP，不是完整原版服务端。当前明确**不支持**：
 
-## 0.1beta 的边界（请务必阅读）
+- Minecraft 1.20.x / 1.21.x / 26.x 协议（当前只支持 1.8.9 / protocol 47）
+- 正版 / Mojang / Microsoft 会话验证
+- 加密连接
+- 完整 NBT 存档读写
+- 方块破坏 / 放置同步
+- 红石系统
+- 完整生物 AI
+- 维度 / 地狱 / 末地
+- 完整物品栏与容器
+- 完整命令体系
+- 完整资源包强制策略（当前只发送资源包提示）
+- VoxelMC 网页客户端 WebSocket 网关
 
-- **原版功能**：通过运行官方 `server.jar` 获得；不是重新实现一套服务端。首次下载需要联网；离线环境请手动把官方 `server.jar` 放到根目录。
-- **模组/插件**：启动器只负责放置文件与启动；能否加载取决于你使用的 Fabric / Forge / Paper 服务端 jar。0.1beta 不内置这些加载器。
-- **资源包**：启动器写入官方配置并提供可选静态文件服务；客户端能否下载取决于 URL 是否可达。`require-resource-pack=true` 时官方服务端会要求客户端接受。
-- **Java 版网页客户端连接**：VoxelMC 网页客户端（`VoxelMC` 仓库）的「服务器」列表已支持填写 Java 原生服地址与 Java 网关地址，但**浏览器不能直接开 TCP 连 Java 服务端**。0.1beta 的 VoxelMC-Server 是官方服务端启动器，**不是 WebSocket ↔ Minecraft Java 协议的完整转发网关**；Hypixel 这类正版验证服还需要官方账号与完整协议转发，当前未包含。
-- **账号**：官方 `server.jar` 的 `online-mode=true` 只接受正版验证；`online-mode=false` 可离线进入。第三方账号（LittleSkin 等）需要相应认证网关，原版服务端不原生支持。
-- **Java 版本**：Minecraft 26.4.x 官方服务端需要 **Java 25+**（启动器会检查并给出明确提示）；旧版（如 1.20.4）可用 Java 17+。具体版本要求以官方服务端为准。
-- **EULA**：启动官方服务端代表你同意 [Minecraft EULA](https://aka.ms/MinecraftEULA)。本项目不绕过 EULA。
+## 路线图
+
+### 0.2beta
+- 自研协议 47 核心
+- 扁平世界
+- 聊天与基础命令
+- VMC 风格模组系统
+- 资源包提示
+
+### 0.3beta
+- 方块放置 / 破坏
+- 物品栏同步
+- 基础实体
+- 基础存档
+
+### 0.4beta
+- 红石基础
+- 生物 AI
+- 维度
+
+### 0.5beta
+- WebSocket 网关
+- VoxelMC 网页客户端接入
+
+### 1.0
+- 更高版本协议
+- 完整原版功能等价目标
 
 ## 许可证
 
-启动器代码 MIT；Minecraft 服务端与相关资源版权归 Mojang / Microsoft 所有，本项目不分发 `server.jar`。
+MIT。项目不包含 Minecraft 原版代码、贴图或 Mojang 服务端。  
+Minecraft 是 Mojang / Microsoft 的商标。
