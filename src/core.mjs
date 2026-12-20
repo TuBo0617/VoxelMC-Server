@@ -6,9 +6,16 @@ import path from 'node:path';
 import { PROTOCOL, PacketReader, PacketWriter, parseFrames, uuidFromName, writeVarInt } from './protocol.mjs';
 import { World, BLOCK } from './world.mjs';
 import { ModLoader } from './modloader.mjs';
+import {
+  createStarterInventory, readSlot, readPosition,
+  windowItemsPacket, setSlotPacket, heldItemPacket, blockChangePacket,
+  dropForBlock, PLACEABLE, HOTBAR_SIZE, itemIdFromName
+} from './inventory.mjs';
 
 const COLORS = ['§c', '§a', '§e', '§b', '§d', '§6'];
 const HC = s => String(s).replace(/§./g, '');
+// Face -> neighbour offset (0 -Y, 1 +Y, 2 -Z, 3 +Z, 4 -X, 5 +X).
+const FACE_OFFSETS = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]];
 
 export class VoxelServer {
   constructor(opts = {}) {
@@ -41,7 +48,13 @@ export class VoxelServer {
       world: this.world,
       sendChat: (player, text) => this.chat(player, text),
       getBlock: (x, y, z) => this.world.getBlock(x, y, z),
-      setBlock: (x, y, z, id, meta) => this.world.setBlock(x, y, z, id, meta)
+      setBlock: (x, y, z, id, meta) => this.world.setBlock(x, y, z, id, meta),
+      giveItem: (player, id, count = 1) => {
+        if (!player || !player.inventory) return [];
+        const changed = player.inventory.add(id, count);
+        for (const slot of changed) this.sendSlot(player, slot);
+        return changed;
+      }
     };
   }
   installBuiltinCommands() {
@@ -71,9 +84,12 @@ export class VoxelServer {
       this.broadcast(`§e时间已设为 ${this.time}`);
       this.broadcastTime();
     });
-    this.registerCommand('give', '给予物品（MVP）', (_api, p, args) => {
-      const id = String(args[0] || 'stone');
-      this.chat(p, `§a已模拟给予：§f${id}§a（物品栏同步将在后续版本加入）`);
+    this.registerCommand('give', '给予物品', (_api, p, args) => {
+      const id = itemIdFromName(args[0]);
+      const count = Math.max(1, Math.min(64, Number(args[1]) || 1));
+      if (!id) return this.chat(p, '§c用法：/give <itemId|名称> [数量]');
+      for (const slot of p.inventory.add(id, count)) this.sendSlot(p, slot);
+      this.chat(p, `§a已给予：§f${id} ×${count}`);
     });
     this.registerCommand('say', '全体公告', (_api, p, args) => this.broadcast(`§6[${p.name}] §f${args.join(' ')}`));
     this.registerCommand('voxel', 'VoxelMC 核心信息', (_api, p) => {
@@ -120,7 +136,7 @@ export class VoxelServer {
           const id = r.varInt();
           if (state === 'handshake') this.onHandshake(socket, id, r, s => { state = s; });
           else if (state === 'status') this.onStatus(socket, id, r);
-          else if (state === 'login') player = this.onLogin(socket, id, r, player);
+          else if (state === 'login') player = this.onLogin(socket, id, r, player, s => { state = s; });
           else if (state === 'play') this.onPlay(socket, id, r, player);
         } catch (e) {
           this.log('warn', '数据包解析失败：' + e.message);
@@ -162,7 +178,7 @@ export class VoxelServer {
       socket.write(new PacketWriter(0x01).i64(time).build());
     }
   }
-  onLogin(socket, id, r, player) {
+  onLogin(socket, id, r, player, setState) {
     if (id !== 0x00) return;
     const name = r.string(16).replace(/[^A-Za-z0-9_]/g, '').slice(0, 16) || 'Player';
     if (this.players.size >= this.maxPlayers) return this.disconnect(socket, '§c服务器已满');
@@ -173,12 +189,14 @@ export class VoxelServer {
       eid: this.nextEid++,
       x: 0.5, y: this.world.ground + 2, z: 0.5,
       yaw: 0, pitch: 0, onGround: true,
+      inventory: createStarterInventory(),
       joined: false
     };
     this.clients.add(socket);
     this.players.set(socket, p);
     socket.write(new PacketWriter(0x02).string(p.uuid).string(p.name).build());
     this.joinPlay(p);
+    if (setState) setState('play'); // required: otherwise all Play packets are parsed as Login
     return p;
   }
   joinPlay(p) {
@@ -188,6 +206,7 @@ export class VoxelServer {
     s.write(new PacketWriter(0x08).f64(p.x).f64(p.y).f64(p.z).f32(p.yaw).f32(p.pitch).u8(0).build());
     this.broadcastTimeTo(s);
     this.sendChunks(p, 2);
+    this.sendInventory(p);
     this.chat(p, `§a欢迎来到 VoxelMC Dedicated Server Core！`);
     this.chat(p, `§7输入 /help 查看命令。当前核心为自研 MVP，协议 47 / MC 1.8.9。`);
     this.broadcast(`§e${p.name} 加入了游戏`);
@@ -236,6 +255,23 @@ export class VoxelServer {
       case 0x07: // flying
         p.onGround = r.bool();
         break;
+      case 0x08: // player block placement
+        this.handleBlockPlace(p, r);
+        break;
+      case 0x09: { // use item (empty) / held item change (1 byte slot)
+        if (r.left >= 1) {
+          const slot = r.i8();
+          if (slot >= 0 && slot < HOTBAR_SIZE) {
+            p.inventory.heldSlot = slot;
+            p.socket.write(heldItemPacket(slot));
+          }
+        }
+        break;
+      }
+      case 0x0a: { // player digging (status byte + position + face byte)
+        if (r.left >= 10) this.handleBlockDig(p, r);
+        break;
+      }
       case 0x15: // client settings
         r.string(16); r.u8(); r.i8(); r.bool();
         for (let i = 0; i < 4; i++) r.u8();
@@ -286,6 +322,48 @@ export class VoxelServer {
   teleport(p, x, y, z) {
     p.x = x; p.y = y; p.z = z;
     p.socket.write(new PacketWriter(0x08).f64(x).f64(y).f64(z).f32(p.yaw).f32(p.pitch).u8(0).build());
+  }
+  // --- inventory / block interaction ---------------------------------------
+  sendInventory(p) {
+    p.socket.write(windowItemsPacket(p.inventory));
+    p.socket.write(heldItemPacket(p.inventory.heldSlot));
+  }
+  sendSlot(p, slot) {
+    p.socket.write(setSlotPacket(slot, p.inventory.get(slot)));
+  }
+  broadcastBlockChange(x, y, z, id, meta = 0) {
+    const b = blockChangePacket(x, y, z, id, meta);
+    for (const s of this.clients) if (s.writable) try { s.write(b); } catch (e) {}
+  }
+  inReach(p, x, y, z) {
+    const dx = x + 0.5 - p.x, dy = y + 0.5 - p.y, dz = z + 0.5 - p.z;
+    return dx * dx + dy * dy + dz * dz <= 36; // 6-block reach; generous for MVP
+  }
+  handleBlockPlace(p, r) {
+    const { x, y, z } = readPosition(r);
+    const face = r.i8();
+    const held = readSlot(r);
+    if (r.left >= 12) { r.f32(); r.f32(); r.f32(); } // cursor x/y/z (unused)
+    if (!held || !PLACEABLE.has(held.id)) return;
+    const off = FACE_OFFSETS[face] || [0, 0, 0];
+    const tx = x + off[0], ty = y + off[1], tz = z + off[2];
+    if (ty < 0 || ty >= 256 || !this.inReach(p, tx, ty, tz)) return;
+    if (this.world.getBlock(tx, ty, tz) !== BLOCK.AIR) return; // only air is replaceable
+    this.world.setBlock(tx, ty, tz, held.id, 0);
+    this.broadcastBlockChange(tx, ty, tz, held.id, 0);
+    if (p.inventory.consumeHeld(1)) this.sendSlot(p, p.inventory.heldSlot);
+  }
+  handleBlockDig(p, r) {
+    const status = r.i8();
+    const { x, y, z } = readPosition(r);
+    r.i8(); // face hit (unused)
+    if (status !== 2 || !this.inReach(p, x, y, z)) return; // 2 = finished digging
+    const current = this.world.getBlock(x, y, z);
+    if (current === BLOCK.AIR || current === BLOCK.BEDROCK) return;
+    this.world.setBlock(x, y, z, BLOCK.AIR, 0);
+    this.broadcastBlockChange(x, y, z, BLOCK.AIR, 0);
+    const drop = dropForBlock(current);
+    if (drop) for (const slot of p.inventory.add(drop, 1)) this.sendSlot(p, slot);
   }
   tick() {
     this.broadcastTime();

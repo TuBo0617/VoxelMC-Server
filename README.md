@@ -52,6 +52,18 @@ node bin/voxel-server.js start --port 25565 --motd "VoxelMC Core MVP"
 - 全区块编码发送（protocol 47）
 - `/spawn`、`/time`、跨区块自动发送新区块
 
+### 方块交互 / 基础物品栏
+- 解析 Play 包：Player Block Placement（0x08）、Use Item / 切换手中物品（0x09）、Player Digging（0x0A）
+- 服务端校验（目标方块必须是空气、距离限制、Y 范围）并更新世界
+- 广播 Block Change（0x23），所有在线玩家即时看到方块变化
+- 登录时通过 Window Items（0x30）+ Held Item Change（0x09）同步 36 格物品栏 / 9 格热栏
+- 初始热栏自带石头、泥土、草方块、原木、沙子各一组
+- 挖掘掉落基础物品（石头→圆石、草方块→泥土、煤矿→煤、钻石矿→钻石等），通过 Set Slot（0x2F）同步
+- `/give <itemId|名称> [数量]` 现在真实写入物品栏并同步（不再只是模拟提示）
+- 模组 API 新增 `api.giveItem(player, id, count)`
+
+> 简化边界：不支持完整原版容器/合成/附魔，物品栏仅做基础同步；含 NBT 的物品栏位不解析。
+
 ### 聊天 / 命令
 - 玩家聊天广播
 - 内置命令：
@@ -60,7 +72,7 @@ node bin/voxel-server.js start --port 25565 --motd "VoxelMC Core MVP"
   - `/seed`
   - `/spawn`
   - `/time day|night|<tick>`
-  - `/give <item>`（MVP 模拟）
+  - `/give <itemId|名称> [数量]`
   - `/say <text>`
   - `/voxel`
 - 控制台命令：`stop`、`list`、`say <text>`、`time <tick>`
@@ -139,6 +151,17 @@ node bin/voxel-server.js mod list
 node bin/voxel-server.js resourcepack list
 ```
 
+## 验证
+
+```bash
+# 内置协议客户端：启动服务端、登录、放置/挖掘方块、校验世界状态与广播包
+node tools/test_blocks.mjs
+
+# 旧版最小 smoke（需先在 25566 端口启动服务）
+node bin/voxel-server.js start --port 25566 &
+node tools/test_core.mjs 25566
+```
+
 ## 0.2beta-dev 的能力边界
 
 这是自研内核 MVP，不是完整原版服务端。当前明确**不支持**：
@@ -147,11 +170,11 @@ node bin/voxel-server.js resourcepack list
 - 正版 / Mojang / Microsoft 会话验证
 - 加密连接
 - 完整 NBT 存档读写
-- 方块破坏 / 放置同步
+- 完整方块交互（红石、方块实体、容器方块仍未实现；基础放置/破坏已可用）
 - 红石系统
 - 完整生物 AI
 - 维度 / 地狱 / 末地
-- 完整物品栏与容器
+- 完整物品栏与容器（基础 36 格同步已可用，容器/合成/附魔未实现）
 - 完整命令体系
 - 完整资源包强制策略（当前只发送资源包提示）
 - VoxelMC 网页客户端 WebSocket 网关
@@ -166,8 +189,8 @@ node bin/voxel-server.js resourcepack list
 - 资源包提示
 
 ### 0.3beta
-- 方块放置 / 破坏
-- 物品栏同步
+- 方块放置 / 破坏（基础版已实现）
+- 物品栏同步（基础版已实现）
 - 基础实体
 - 基础存档
 
