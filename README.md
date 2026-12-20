@@ -188,3 +188,131 @@ node bin/voxel-server.js resourcepack list
 
 MIT。项目不包含 Minecraft 原版代码、贴图或 Mojang 服务端。  
 Minecraft 是 Mojang / Microsoft 的商标。
+
+---
+
+## 世界层：种子化地形 / JSON 存档 / 实体 API（供 core 接入）
+
+本分支新增三个独立模块，`src/core.mjs`、`src/protocol.mjs` 不需要为它们改动协议实现：
+
+| 文件 | 职责 |
+| --- | --- |
+| `src/world.mjs` | 种子化确定性地形、区块编码、`World.snapshot()` / `World.restore()` |
+| `src/persistence.mjs` | `world/world.json` 轻量 JSON 存档（含 `.bak` 备份、原子落盘） |
+| `src/entities.mjs` | 实体模型、生成/移动/简单 AI、快照恢复、可选协议 47 封包助手 |
+
+验证脚本：`node tools/test_world.mjs`（7 项，全部通过覆盖地形确定性、存档往返、损坏回退、实体 AI/事件与封包布局）。
+
+### 1. 种子化地形（确定性）
+
+```js
+import { World, BLOCK, terrainHeight, hash2D } from './src/world.mjs';
+
+const world = new World({
+  seed: 'voxelmc',                 // 字符串或数字，决定地形/矿石/树木
+  ground: 64, sea: 63,
+  terrain: { amplitude: 3, scale: 24, octaves: 2, treeChance: 96 }
+});
+world.surfaceY(0, 0);              // 随种子变化，但同种子永远一致
+world.setBlock(3, 70, 4, BLOCK.STONE); // 方块修改进入 edits，随存档保存
+```
+
+- 地形使用 FNV-1a 种子 + 整数哈希平滑噪声，不依赖 `Math.random()` 或时钟。
+- 相同 `seed + ground + sea + terrain` 配置，跨进程生成完全相同的区块；不同种子产生不同地形。
+- 海水、沙滩、矿石、树木同样由 `hash2D(seed, x, z, salt)` 决定。
+- `world.setSeed(seed)` 会清空已生成区块并按新种子重新生成；默认保留玩家方块修改（传 `{ keepEdits: false }` 可一并清除）。
+- 原扁平世界的公开 API（`BLOCK`、`Chunk`、`chunk.packet()`、`World.getBlock/setBlock/surfaceY`）全部保持兼容。
+
+### 2. JSON 存档（简单可靠）
+
+存档路径默认是 `<root>/world/world.json`，内容示例：
+
+```json
+{
+  "version": 1,
+  "seed": "voxelmc",
+  "ground": 64,
+  "sea": 63,
+  "terrain": { "amplitude": 3, "scale": 24, "octaves": 2, "treeChance": 96 },
+  "time": 12345,
+  "edits": [[3, 70, 4, 1, 0]],
+  "players": [{ "name": "Steve", "uuid": "...", "x": 0.5, "y": 66, "z": 0.5, "yaw": 0, "pitch": 0, "onGround": true }],
+  "entities": { "version": 1, "seed": "voxelmc", "rngState": 123, "nextId": 5, "ticks": 0, "entities": [] }
+}
+```
+
+- 只存种子、地形配置、时间、方块修改、玩家位置、实体；地形在读取时按种子重新生成，文件很小。
+- 写入先写 `world.json.tmp` 并 `fsync`，再把旧档轮转为 `world.json.bak`，最后重命名；主档损坏时自动回退到 `.bak`。
+- `WorldPersistence` 不会抛“文件不存在”错误：`load()` 返回 `null` 表示新世界。
+- 这不是 NBT 存档，也不保存完整区块/物品栏；该能力仍属后续迭代。
+
+底层 API：
+
+```js
+import { WorldPersistence } from './src/persistence.mjs';
+
+const store = new WorldPersistence({ dir: path.join(root, 'world'), file: 'world.json', log });
+const saved = store.load();                                  // null = 首次启动
+store.saveWorld(world, { time, players, entityManager });     // 保存
+store.restoreWorld(world, saved, { entityManager });          // 读取 -> { players, time }
+```
+
+### 3. 实体模型与 API
+
+```js
+import { EntityManager, ENTITY_TYPES, hostileWanderAI,
+         spawnMobPacket, destroyEntitiesPacket, entityTeleportPacket } from './src/entities.mjs';
+
+const entities = new EntityManager({ world, seed: world.seed, log });
+entities.spawn('PIG', 4.5, null, 5.5);     // y = null -> 自动落在地表上
+entities.spawnDefault(8, 6);               // 按种子确定性生成初始动物
+entities.registerAI('ZOMBIE', hostileWanderAI);
+entities.setAI(entity, myAiFunction);       // 单个实体覆盖 AI
+entities.on('spawn',  (e, mgr) => {});      // core 可在此广播 Spawn Mob
+entities.on('despawn',(e, mgr) => {});
+entities.on('move',   (e, mgr) => {});
+entities.update(0.05, { players: [...server.players.values()] }); // core tick 中调用
+entities.snapshot(); entities.restore(data);
+```
+
+- 内置占位类型：`PIG / SHEEP / COW / CHICKEN`（被动）与 `ZOMBIE / SKELETON / SPIDER / CREEPER`（敌对，12 格内追踪最近玩家）。
+- AI 签名：`fn(entity, manager, dtSeconds, context)`；注册即覆盖默认行为，方便后续接行为树。
+- 实体移动带简单的逐轴方块碰撞 + 重力；实体管理器自身**不发包**，通过事件通知 core。
+- 可选封包助手（协议 47）：`spawnMobPacket(e)` → 0x0F，`destroyEntitiesPacket(ids)` → 0x13，`entityTeleportPacket(e)` → 0x18。
+- RNG（mulberry32）状态随实体快照保存，恢复后生成序列保持一致。
+
+### 4. core 接入点（由 core 负责人修改 `src/core.mjs`，本模块未改动它）
+
+1. **导入与构造**（`VoxelServer.constructor`）：
+
+```js
+import path from 'node:path';
+import { World } from './world.mjs';
+import { WorldPersistence } from './persistence.mjs';
+import { EntityManager } from './entities.mjs';
+
+// 注意：bin/voxel-server.js 已把 opts.seed / opts.ground 传进来，core 应显式交给 World
+this.world = new World({ ...opts.world, seed: opts.seed, ground: opts.ground });
+this.entities = new EntityManager({ world: this.world, seed: this.world.seed, log: (l, m) => this.log(l, m) });
+this.persistence = new WorldPersistence({ dir: path.join(this.root, 'world'), file: 'world.json', log: (l, m) => this.log(l, m) });
+
+const saved = this.persistence.load();
+if (saved) {
+  const r = this.persistence.restoreWorld(this.world, saved, { entityManager: this.entities });
+  this.time = Number.isFinite(r.time) ? r.time : 1000;
+  this.savedPlayers = r.players || [];
+} else {
+  this.time = 1000;
+  this.entities.spawnDefault(8, 6);
+}
+```
+
+2. **玩家上线恢复位置**（`onLogin` 创建 `p` 时）：按名字从 `this.savedPlayers` 查找，命中则用存档的 `x/y/z/yaw/pitch`，否则沿用出生点。
+
+3. **每 tick**（`tick()`，50 ms）：`this.world.time = this.time; this.entities.update(0.05, { players: [...this.players.values()] });`；可每 400 tick 自动保存一次（约 20 秒）。
+
+4. **停止时**（`stop()`）：先 `this.persistence.saveWorld(this.world, { time: this.time, players: [...this.players.values()], entityManager: this.entities })`，再关闭监听。`serializePlayer` 只取安全字段，不会把 socket 写进 JSON。
+
+5. **实体广播（可选）**：在 `entities.on('spawn'/'despawn'/'move')` 中把 `spawnMobPacket / destroyEntitiesPacket / entityTeleportPacket` 写给 `this.clients` 中的 socket（`move` 建议节流）。
+
+未解决/边界：实体尚未与客户端物品、伤害、生物群系、区块卸载联动；存档不含物品栏（由 inventory 模块负责）；协议封包助手未接入 core，需 core 负责人按上述接入点启用。
