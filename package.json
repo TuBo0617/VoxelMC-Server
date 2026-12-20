@@ -1,6 +1,6 @@
 {
   "name": "voxelmc-server-core",
-  "version": "0.2.0-beta.dev",
+  "version": "0.3.0-beta.dev",
   "description": "VoxelMC Dedicated Server Core — self-written Minecraft Java protocol server MVP with VMC-style mod loading",
   "type": "module",
   "private": true,
@@ -12,7 +12,9 @@
     "init": "node bin/voxel-server.js init",
     "help": "node bin/voxel-server.js help",
     "gateway": "node src/gateway.mjs",
-    "test:gateway": "node tools/test_gateway.mjs"
+    "test:gateway": "node tools/test_gateway.mjs",
+    "test:world": "node tools/test_world.mjs",
+    "test:blocks": "node tools/test_blocks.mjs"
   },
   "engines": {
     "node": ">=18"

@@ -1,9 +1,9 @@
-# VoxelMC Dedicated Server Core · 0.2beta-dev
+# VoxelMC Dedicated Server Core · 0.3beta-dev
 
 这是 **VoxelMC 自研 Java 服务端内核 MVP**，不是“官方 server.jar 启动器”。  
 它不下载、不启动官方服务端；核心协议、世界、登录、聊天、命令、区块发送、模组加载、资源包发送都由本仓库代码实现。
 
-> 当前版本：`0.2beta-dev`  
+> 当前版本：`0.3beta-dev`  
 > 当前协议：`47`（Minecraft Java 1.8.9）  
 > 目标：逐步实现 VoxelMC 专属服务端核心，最终覆盖尽可能多的原版功能。  
 > 现实边界：MVP 尚不等价于完整原版服务端，红石、完整生物 AI、维度、NBT 存档、完整物品/方块交互、正版会话验证等仍需后续迭代。
@@ -11,7 +11,7 @@
 ## 为什么重做
 
 `0.1beta` 是官方 `server.jar` 启动器，不符合“专属服务端核心”的要求。  
-`0.2beta-dev` 已改为自研核心：
+`0.2beta-dev` 起改为自研核心，`0.3beta-dev` 加入了世界层与网页网关：
 
 - 自己监听 Java TCP 端口
 - 自己处理 VarInt 分包、握手、状态页、登录、Play 状态
@@ -162,7 +162,15 @@ node bin/voxel-server.js start --port 25566 &
 node tools/test_core.mjs 25566
 ```
 
-## 0.2beta-dev 的能力边界
+## 0.3beta-dev 新增
+
+- 种子化地形、JSON 世界存档（方块修改 / 玩家位置 / 时间 / 实体），自动保存与备份恢复
+- 实体 API：确定生成、简单 AI / 碰撞 / 重力、封包助手；核心已接入并广播实体包
+- 方块破坏 / 放置与基础物品栏：协议 47 Block Change / Window Items / Set Slot；`/give` 会真实写入物品栏
+- 修复登录状态未切到 Play 导致所有交互包被忽略的问题
+- VoxelMC 网页客户端 WebSocket 网关 MVP：`npm run gateway` 或 `node src/gateway.mjs --port 8080`
+
+## 0.3beta-dev 的能力边界
 
 这是自研内核 MVP，不是完整原版服务端。当前明确**不支持**：
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// VoxelMC Dedicated Server Core 0.2beta-dev — self-written Java protocol server.
+// VoxelMC Dedicated Server Core 0.3beta-dev — self-written Java protocol server.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -8,7 +8,7 @@ import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { VoxelServer } from '../src/core.mjs';
 
-const VERSION = '0.2beta-dev';
+const VERSION = '0.3beta-dev';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CONFIG_PATH = path.join(ROOT, 'voxel-server.json');
 const PROPS_PATH = path.join(ROOT, 'server.properties');
@@ -16,7 +16,7 @@ const DEFAULTS = {
   port: 25565,
   host: '0.0.0.0',
   maxPlayers: 20,
-  motd: 'VoxelMC Dedicated Server 0.2beta-dev',
+  motd: 'VoxelMC Dedicated Server 0.3beta-dev',
   onlineMode: false,
   seed: 'voxelmc',
   ground: 64,

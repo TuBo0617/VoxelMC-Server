@@ -26,7 +26,7 @@ export class VoxelServer {
     this.port = Number(opts.port || 25565);
     this.host = opts.host || '0.0.0.0';
     this.maxPlayers = Number(opts.maxPlayers || 20);
-    this.motd = opts.motd || 'VoxelMC Dedicated Server 0.2beta-dev';
+    this.motd = opts.motd || 'VoxelMC Dedicated Server 0.3beta-dev';
     this.onlineMode = !!opts.onlineMode;
     this.seed = String(opts.seed == null ? 'voxelmc' : opts.seed);
     this.world = new World({
@@ -131,7 +131,7 @@ export class VoxelServer {
     });
     this.registerCommand('say', '全体公告', (_api, p, args) => this.broadcast(`§6[${p.name}] §f${args.join(' ')}`));
     this.registerCommand('voxel', 'VoxelMC 核心信息', (_api, p) => {
-      this.chat(p, '§bVoxelMC Dedicated Server Core §f0.2beta-dev');
+      this.chat(p, '§bVoxelMC Dedicated Server Core §f0.3beta-dev');
       this.chat(p, '§7自研 Java 协议核心 · 协议 47 · 模组 / 命令 / 世界 / 资源包');
     });
   }

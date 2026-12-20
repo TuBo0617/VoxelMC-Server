@@ -1,21 +1,26 @@
 #!/usr/bin/env python3
-"""Build VoxelMC Dedicated Server Core 0.2beta-dev platform packages."""
+"""Build VoxelMC Dedicated Server Core 0.3beta-dev platform packages."""
 import os, zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "dist")
-VERSION = "0.2beta-dev"
+VERSION = "0.3beta-dev"
 
 COMMON = [
     "bin/voxel-server.js",
     "src/protocol.mjs",
     "src/world.mjs",
+    "src/inventory.mjs",
+    "src/persistence.mjs",
+    "src/entities.mjs",
+    "src/gateway.mjs",
     "src/modloader.mjs",
     "src/core.mjs",
     "mods/example/manifest.json",
     "mods/example/index.mjs",
     "package.json",
     "README.md",
+    "README-gateway.md",
     "LICENSE",
     "voxel-server.example.json",
     "launchers/start-windows.bat",
