@@ -1,0 +1,11 @@
+{
+  "java": "java",
+  "memory": "2G",
+  "loader": "vanilla",
+  "serverJar": "server.jar",
+  "minecraftVersion": "latest",
+  "acceptEula": false,
+  "httpPort": 0,
+  "jvmArgs": [],
+  "extraArgs": []
+}
