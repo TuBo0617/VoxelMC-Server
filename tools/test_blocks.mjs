@@ -5,6 +5,9 @@
 //
 // Usage: node tools/test_blocks.mjs [port]
 import net from 'node:net';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { VoxelServer } from '../src/core.mjs';
 import { PacketReader, PacketWriter, PROTOCOL, parseFrames } from '../src/protocol.mjs';
 import {
@@ -104,10 +107,11 @@ function parseSetSlot(pkt) {
 }
 
 // --- test -------------------------------------------------------------------
+const testRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'voxelmc-blocks-'));
 const server = new VoxelServer({
   port: PORT,
   host: '127.0.0.1',
-  root: process.cwd(),
+  root: testRoot,
   log: (level, msg) => { if (level === 'error') console.error('[server]', msg); }
 });
 let client;
@@ -137,33 +141,35 @@ try {
   assert(p.inventory, 'player inventory missing');
   assert(p.inventory.slots[0].id === BLOCK.STONE, 'starter stone missing in slot 0');
 
-  // Place a stone block on top of ground at (1, 64, 1) -> target (1, 65, 1).
+  // Place a stone block on top of the seeded terrain at (1, 1).
+  const groundY = server.world.surfaceY(1, 1);
+  const targetY = groundY + 1;
   const place = new PacketWriter(0x08);
-  writePosition(place, 1, 64, 1);
+  writePosition(place, 1, groundY, 1);
   place.i8(1); // face +Y
   writeSlot(place, { id: BLOCK.STONE, count: 64, damage: 0 });
   place.f32(0.5).f32(1).f32(0.5); // cursor (unused)
   client.send(place);
 
   const placedChange = parseBlockChange(await client.waitFor(0x23));
-  assert(placedChange.x === 1 && placedChange.y === 65 && placedChange.z === 1,
+  assert(placedChange.x === 1 && placedChange.y === targetY && placedChange.z === 1,
     'block change location mismatch: ' + JSON.stringify(placedChange));
   assert(placedChange.state === blockStateId(BLOCK.STONE, 0),
     'block change state mismatch: ' + JSON.stringify(placedChange));
-  assert(server.world.getBlock(1, 65, 1) === BLOCK.STONE, 'world not updated on place');
-  console.log('placement OK: world(1,65,1)=stone, broadcast 0x23 state=' + placedChange.state);
+  assert(server.world.getBlock(1, targetY, 1) === BLOCK.STONE, 'world not updated on place');
+  console.log('placement OK: world(1,' + targetY + ',1)=stone, broadcast 0x23 state=' + placedChange.state);
 
   // Dig the same block (status 2 = finished digging).
   const dig = new PacketWriter(0x0a);
   dig.i8(2);
-  writePosition(dig, 1, 65, 1);
+  writePosition(dig, 1, targetY, 1);
   dig.i8(1); // face
   client.send(dig);
 
   const dugChange = parseBlockChange(await client.waitFor(0x23));
   assert(dugChange.state === blockStateId(BLOCK.AIR, 0), 'dig block change should be air');
-  assert(server.world.getBlock(1, 65, 1) === BLOCK.AIR, 'world not updated on dig');
-  console.log('digging OK: world(1,65,1)=air, broadcast 0x23 state=' + dugChange.state);
+  assert(server.world.getBlock(1, targetY, 1) === BLOCK.AIR, 'world not updated on dig');
+  console.log('digging OK: world(1,' + targetY + ',1)=air, broadcast 0x23 state=' + dugChange.state);
 
   // Drop: stone -> cobblestone (item 4). Wait briefly for Set Slot updates.
   await new Promise(r => setTimeout(r, 150));
@@ -193,4 +199,5 @@ try {
 } finally {
   if (client) client.close();
   await server.stop();
+  try { fs.rmSync(testRoot, { recursive: true, force: true }); } catch (e) {}
 }

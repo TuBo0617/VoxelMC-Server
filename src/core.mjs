@@ -5,6 +5,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { PROTOCOL, PacketReader, PacketWriter, parseFrames, uuidFromName, writeVarInt } from './protocol.mjs';
 import { World, BLOCK } from './world.mjs';
+import { WorldPersistence } from './persistence.mjs';
+import { EntityManager, spawnMobPacket, destroyEntitiesPacket, entityTeleportPacket } from './entities.mjs';
 import { ModLoader } from './modloader.mjs';
 import {
   createStarterInventory, readSlot, readPosition,
@@ -26,7 +28,43 @@ export class VoxelServer {
     this.maxPlayers = Number(opts.maxPlayers || 20);
     this.motd = opts.motd || 'VoxelMC Dedicated Server 0.2beta-dev';
     this.onlineMode = !!opts.onlineMode;
-    this.world = new World(opts.world || {});
+    this.seed = String(opts.seed == null ? 'voxelmc' : opts.seed);
+    this.world = new World({
+      ...(opts.world || {}),
+      seed: this.seed,
+      ground: opts.ground == null ? (opts.world && opts.world.ground) : opts.ground
+    });
+    this.persistence = new WorldPersistence({
+      dir: path.join(this.root, 'world'),
+      file: 'world.json',
+      log: (level, msg) => this.log(level, msg)
+    });
+    this.entities = new EntityManager({
+      world: this.world,
+      seed: this.seed,
+      log: (level, msg) => this.log(level, msg)
+    });
+    this.saved = null;
+    this.savedPlayers = new Map();
+    try {
+      this.saved = this.persistence.load();
+      if (this.saved) {
+        const restored = this.persistence.restoreWorld(this.world, this.saved, { entityManager: this.entities });
+        for (const sp of restored.players || []) if (sp && sp.name) this.savedPlayers.set(sp.name, sp);
+        this.time = Number.isFinite(restored.time) ? Math.floor(restored.time) : 1000;
+        this.world.time = this.time;
+      }
+    } catch (e) {
+      this.log('warn', '存档读取失败，使用新世界：' + e.message);
+    }
+    if (!this.saved) {
+      this.time = 1000;
+      this.entities.spawnDefault(8, 6);
+    }
+    this.entities.on('spawn', e => this.broadcastRaw(spawnMobPacket(e)));
+    this.entities.on('despawn', e => this.broadcastRaw(destroyEntitiesPacket(e)));
+    this.entities.on('move', e => this.broadcastRaw(entityTeleportPacket(e)));
+    this.saveTicks = 0;
     this.players = new Map();
     this.clients = new Set();
     this.server = null;
@@ -71,7 +109,7 @@ export class VoxelServer {
       const names = [...this.players.values()].map(x => x.name).join(', ') || '无';
       this.chat(p, `§a在线玩家 ${this.players.size}/${this.maxPlayers}：§f${names}`);
     });
-    this.registerCommand('seed', '查看世界种子', (_api, p) => this.chat(p, '§a世界种子：§f' + String(this.opts.seed || 'voxelmc')));
+    this.registerCommand('seed', '查看世界种子', (_api, p) => this.chat(p, '§a世界种子：§f' + this.seed));
     this.registerCommand('spawn', '回到出生点', (_api, p) => {
       this.teleport(p, 0.5, this.world.ground + 2, 0.5);
       this.chat(p, '§a已传送到出生点');
@@ -103,6 +141,7 @@ export class VoxelServer {
   }
   async start() {
     await this.modLoader.load();
+    this.log('info', this.saved ? `已读取存档：种子 ${this.seed}，实体 ${this.entities.count()} 个` : `新世界：种子 ${this.seed}，初始实体 ${this.entities.count()} 个`);
     this.server = net.createServer(socket => this.accept(socket));
     this.server.on('error', err => { this.log('error', '服务器监听失败：' + err.message); });
     await new Promise((resolve, reject) => {
@@ -117,6 +156,12 @@ export class VoxelServer {
   }
   async stop() {
     clearInterval(this.tickTimer);
+    try {
+      const info = this.saveWorld();
+      this.log('info', `世界已保存：${info.file}（${(info.bytes / 1024).toFixed(1)} KB）`);
+    } catch (e) {
+      this.log('error', '世界保存失败：' + e.message);
+    }
     for (const c of this.clients) try { c.destroy(); } catch (e) {}
     if (this.server) await new Promise(r => this.server.close(r));
     this.log('info', '服务器已停止');
@@ -187,11 +232,19 @@ export class VoxelServer {
       name,
       uuid: uuidFromName(name),
       eid: this.nextEid++,
-      x: 0.5, y: this.world.ground + 2, z: 0.5,
+      x: 0.5, y: this.world.surfaceY(0, 0) + 2, z: 0.5,
       yaw: 0, pitch: 0, onGround: true,
       inventory: createStarterInventory(),
       joined: false
     };
+    const saved = this.savedPlayers.get(name);
+    if (saved) {
+      p.x = Number(saved.x) || p.x;
+      p.y = Number(saved.y) || p.y;
+      p.z = Number(saved.z) || p.z;
+      p.yaw = Number(saved.yaw) || 0;
+      p.pitch = Number(saved.pitch) || 0;
+    }
     this.clients.add(socket);
     this.players.set(socket, p);
     socket.write(new PacketWriter(0x02).string(p.uuid).string(p.name).build());
@@ -206,6 +259,7 @@ export class VoxelServer {
     s.write(new PacketWriter(0x08).f64(p.x).f64(p.y).f64(p.z).f32(p.yaw).f32(p.pitch).u8(0).build());
     this.broadcastTimeTo(s);
     this.sendChunks(p, 2);
+    for (const e of this.entities.list()) s.write(spawnMobPacket(e));
     this.sendInventory(p);
     this.chat(p, `§a欢迎来到 VoxelMC Dedicated Server Core！`);
     this.chat(p, `§7输入 /help 查看命令。当前核心为自研 MVP，协议 47 / MC 1.8.9。`);
@@ -310,6 +364,9 @@ export class VoxelServer {
     for (const s of this.clients) if (s.writable) try { s.write(b); } catch (e) {}
     this.log('chat', text.replace(/§./g, ''));
   }
+  broadcastRaw(buf) {
+    for (const s of this.clients) if (s.writable !== false) try { s.write(buf); } catch (e) {}
+  }
   broadcastTimeTo(socket) {
     const t = this.time != null ? this.time : ((Date.now() - this.startedAt) / 50) % 24000;
     socket.write(new PacketWriter(0x03).i64(0).i64(Math.floor(t)).build());
@@ -367,6 +424,11 @@ export class VoxelServer {
   }
   tick() {
     this.broadcastTime();
+    this.world.time = this.time;
+    this.entities.update(0.05, { players: [...this.players.values()] });
+    if (++this.saveTicks % 400 === 0) {
+      try { this.saveWorld(); } catch (e) { this.log('warn', '自动保存失败：' + e.message); }
+    }
     for (const p of this.players.values()) {
       // keep every player inside the generated chunk radius: send new chunks when crossing a chunk border
       const cx = Math.floor(p.x / 16), cz = Math.floor(p.z / 16);
@@ -375,5 +437,12 @@ export class VoxelServer {
         this.sendChunks(p, 2);
       }
     }
+  }
+  saveWorld() {
+    return this.persistence.saveWorld(this.world, {
+      time: this.time,
+      players: [...this.players.values()],
+      entityManager: this.entities
+    });
   }
 }
